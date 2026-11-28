@@ -33,6 +33,12 @@ type route struct {
 	// must ALL hold (AND) on top of host/path/method. Nil = no condition.
 	headerMatches []kvMatch
 	queryMatches  []kvMatch
+	// redirect, when set, answers a matched request with an HTTP redirect
+	// instead of proxying it. Zero value = proxy normally.
+	redirect routeRedirect
+	// ipACL, when enabled, restricts which client IPs may use this route.
+	// Zero value = no IP restriction.
+	ipACL routeIPACL
 }
 
 // kvMatch is one name/value condition on a request header or query
@@ -207,6 +213,8 @@ func (t *RouteTable) Update(table *pb.RouteTable) {
 			auth:          authFromProto(r.Auth),
 			headerMatches: kvMatchesFromProto(r.HeaderMatches),
 			queryMatches:  queryMatchesFromProto(r.QueryMatches),
+			redirect:      redirectFromProto(r.Redirect),
+			ipACL:         ipACLFromProto(r.IpAcl),
 		})
 	}
 	t.routes = routes
@@ -220,7 +228,7 @@ func (t *RouteTable) Update(table *pb.RouteTable) {
 // data plane's default group if no rule matches. header/query may be nil
 // (rules with no header/query conditions still match).
 func (t *RouteTable) Resolve(host, path, method string, header http.Header, query url.Values) string {
-	group, _, _ := t.resolveMatch(host, path, method, header, query)
+	group, _, _, _, _ := t.resolveMatch(host, path, method, header, query)
 	return group
 }
 
@@ -228,7 +236,7 @@ func (t *RouteTable) Resolve(host, path, method string, header http.Header, quer
 // rewrite is the zero value (a no-op) when no rule matched or the matched
 // rule configured no rewrites.
 func (t *RouteTable) ResolveRoute(host, path, method string, header http.Header, query url.Values) (string, routeRewrite) {
-	group, rw, _ := t.resolveMatch(host, path, method, header, query)
+	group, rw, _, _, _ := t.resolveMatch(host, path, method, header, query)
 	return group, rw
 }
 
@@ -236,15 +244,15 @@ func (t *RouteTable) ResolveRoute(host, path, method string, header http.Header,
 // returned routeAuth is the zero value (open) when no rule matched or the
 // matched rule configured no auth.
 func (t *RouteTable) ResolveWithAuth(host, path, method string, header http.Header, query url.Values) (string, routeAuth) {
-	group, _, auth := t.resolveMatch(host, path, method, header, query)
+	group, _, auth, _, _ := t.resolveMatch(host, path, method, header, query)
 	return group, auth
 }
 
 // resolveMatch resolves host/path/method (plus optional header/query
-// conditions) to a target group plus the matched rule's rewrite and auth
-// policies (both zero when no rule matched). Single matching path shared
-// by all three resolve methods.
-func (t *RouteTable) resolveMatch(host, path, method string, header http.Header, query url.Values) (string, routeRewrite, routeAuth) {
+// conditions) to a target group plus the matched rule's rewrite, auth,
+// redirect and IP-ACL policies (all zero when no rule matched). Single
+// matching path shared by all the resolve methods.
+func (t *RouteTable) resolveMatch(host, path, method string, header http.Header, query url.Values) (string, routeRewrite, routeAuth, routeRedirect, routeIPACL) {
 	t.mu.RLock()
 	var matched *route
 	for i := range t.routes {
@@ -256,9 +264,13 @@ func (t *RouteTable) resolveMatch(host, path, method string, header http.Header,
 	group := t.defaultGroup
 	var rw routeRewrite
 	var auth routeAuth
+	var redirect routeRedirect
+	var acl routeIPACL
 	if matched != nil {
 		rw = matched.rewrite
 		auth = matched.auth
+		redirect = matched.redirect
+		acl = matched.ipACL
 		if len(matched.split) == 0 {
 			group = matched.targetGroup
 		} else {
@@ -266,7 +278,7 @@ func (t *RouteTable) resolveMatch(host, path, method string, header http.Header,
 		}
 	}
 	t.mu.RUnlock()
-	return group, rw, auth
+	return group, rw, auth, redirect, acl
 }
 
 // kvMatchesFromProto converts pb.HeaderMatch entries into local kvMatch

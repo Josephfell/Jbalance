@@ -213,7 +213,23 @@ func NewProxy(routes *RouteTable, groups *GroupManager, metrics *Metrics, cfg Pr
 // attempt's response back so a retry can still succeed cleanly.
 func (p *Proxy) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		group, rewrite, auth := p.routes.resolveMatch(r.Host, r.URL.Path, r.Method, r.Header, r.URL.Query())
+		group, rewrite, auth, redirect, ipACL := p.routes.resolveMatch(r.Host, r.URL.Path, r.Method, r.Header, r.URL.Query())
+
+		// Per-route IP ACL (allow/deny by client CIDR), evaluated at the
+		// edge before anything else. Fail-closed: a client not permitted
+		// gets 403 and never reaches a backend.
+		if ipACL.enabled() && !ipACL.allows(clientIP(r)) {
+			logging.FromContext(r.Context()).Warn("ip acl rejected request", "component", "dataplane", "group", group, "client", clientIP(r), "mode", ipACL.mode)
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+
+		// Redirect action: a matched redirect route answers directly and
+		// never selects a backend.
+		if redirect.enabled() {
+			redirect.serve(w, r)
+			return
+		}
 
 		// Edge authentication (per-route): reject unauthenticated requests
 		// with 401 before any backend is selected. Open routes pass through.

@@ -151,6 +151,42 @@ message Route {
   // semantics). Empty means no query condition. Lets a rule route on
   // e.g. `?canary=true` or the presence of a `debug` parameter.
   repeated QueryMatch query_matches = 10;
+
+  // Redirect action: when set, a matched request is answered directly
+  // with an HTTP redirect and never reaches a backend. Nil/unset means
+  // the request is proxied normally.
+  RouteRedirect redirect = 11;
+
+  // IP allow/deny ACL evaluated at the edge (like auth) before the
+  // request is proxied. Nil/unset means no IP restriction (all clients
+  // allowed).
+  RouteIPACL ip_acl = 12;
+}
+
+// RouteRedirect makes a matched route answer with an HTTP redirect
+// instead of proxying to a backend. The matched request never reaches a
+// backend group.
+message RouteRedirect {
+  // Absolute or relative Location to redirect the client to, e.g.
+  // "https://example.com/new" or "/new-path". Required (an empty
+  // location disables the redirect and the request is proxied normally).
+  string location = 1;
+  // HTTP status code to use. 0 defaults to 302 (Found). Only 3xx
+  // redirect codes are honoured (301, 302, 303, 307, 308); any other
+  // value falls back to 302.
+  int32 status_code = 2;
+}
+
+// RouteIPACL is a per-route client-IP allow/deny list evaluated at the
+// edge. Entries are CIDR blocks (e.g. "10.0.0.0/8") or bare IPs (treated
+// as /32 or /128). Evaluation is fail-closed on parse errors.
+message RouteIPACL {
+  // Mode: "allow" (only clients in cidrs are permitted; everyone else is
+  // rejected) or "deny" (clients in cidrs are rejected; everyone else is
+  // permitted). Empty or unknown mode disables the ACL (all allowed).
+  string mode = 1;
+  // CIDR blocks (or bare IPs) the mode applies to.
+  repeated string cidrs = 2;
 }
 
 // HeaderMatch is one request-header condition on a route. The named

@@ -46,6 +46,32 @@ type Route struct {
 	// QueryMatches are extra query-parameter conditions that must ALL
 	// hold (AND). Empty means no query condition.
 	QueryMatches []QueryMatch `json:"queryMatches,omitempty"`
+	// Redirect, when set with a non-empty Location, makes a matched
+	// request answer with an HTTP redirect instead of being proxied.
+	// Nil = proxy normally.
+	Redirect *RouteRedirect `json:"redirect,omitempty"`
+	// IPACL, when set, restricts which client IPs may use this route
+	// (allow- or deny-list of CIDRs), evaluated at the edge. Nil = no
+	// IP restriction.
+	IPACL *RouteIPACL `json:"ipAcl,omitempty"`
+}
+
+// RouteRedirect answers a matched request with an HTTP redirect instead
+// of proxying it. Mirrors proto.RouteRedirect.
+type RouteRedirect struct {
+	// Location is the redirect target (absolute or relative URL).
+	Location string `json:"location"`
+	// StatusCode is the 3xx code to use; 0 defaults to 302.
+	StatusCode int32 `json:"statusCode,omitempty"`
+}
+
+// RouteIPACL is a per-route client-IP allow/deny list of CIDRs evaluated
+// at the edge. Mirrors proto.RouteIPACL.
+type RouteIPACL struct {
+	// Mode is "allow" or "deny"; empty/unknown disables the ACL.
+	Mode string `json:"mode"`
+	// CIDRs are the CIDR blocks (or bare IPs) the mode applies to.
+	CIDRs []string `json:"cidrs,omitempty"`
 }
 
 // HeaderMatch is one request-header condition on a route. Name is the

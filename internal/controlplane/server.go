@@ -327,6 +327,20 @@ func (s *Server) publishRoutes() {
 			}
 			queryMatches = append(queryMatches, &pb.QueryMatch{Name: qm.Name, Value: qm.Value})
 		}
+		var redirect *pb.RouteRedirect
+		if r.Redirect != nil && r.Redirect.Location != "" {
+			redirect = &pb.RouteRedirect{
+				Location:   r.Redirect.Location,
+				StatusCode: r.Redirect.StatusCode,
+			}
+		}
+		var ipACL *pb.RouteIPACL
+		if r.IPACL != nil && (r.IPACL.Mode == "allow" || r.IPACL.Mode == "deny") && len(r.IPACL.CIDRs) > 0 {
+			ipACL = &pb.RouteIPACL{
+				Mode:  r.IPACL.Mode,
+				Cidrs: r.IPACL.CIDRs,
+			}
+		}
 		table.Routes = append(table.Routes, &pb.Route{
 			Host:          r.Host,
 			PathPrefix:    r.PathPrefix,
@@ -338,6 +352,8 @@ func (s *Server) publishRoutes() {
 			Auth:          auth,
 			HeaderMatches: headerMatches,
 			QueryMatches:  queryMatches,
+			Redirect:      redirect,
+			IpAcl:         ipACL,
 		})
 	}
 

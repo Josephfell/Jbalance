@@ -15,7 +15,9 @@ xDS, Istio) use:
     query-parameter matches) to other groups —
     including weighted **canary splits** — and per matched route can
     **rewrite** the request (strip/add a path prefix, set/remove headers)
-    and require **edge authentication** (API key or JWT) before proxying.
+    and the backend's response headers, answer directly with an HTTP
+    **redirect**, restrict clients by **IP allow/deny (CIDR)**, and
+    require **edge authentication** (API key or JWT) before proxying.
     It also does cookie-based sticky sessions and per-client rate limiting
     per group, handles **WebSocket upgrades and SSE/streaming** natively,
     proxies **gRPC/HTTP2 (h2c)** backends, and can emit **OpenTelemetry**
@@ -405,6 +407,16 @@ editor:
   **remove** an incoming header before it reaches the backend (e.g.
   `-X-Debug`).
 
+A rule can also rewrite the **backend's response** on the way back to the
+client: `set_response_headers` (a `Name: value` map applied to the
+response) and `remove_response_headers` (a list of header names stripped
+from the response) on the route's `RouteRewrite`. Applied via the reverse
+proxy's `ModifyResponse` hook — e.g. inject an `X-Served-By: jbalance`
+header, or strip a backend's `Server` header before it reaches the client.
+Response-header rewriting is set through the route API (`RouteRewrite`
+proto / control-plane route store); unlike the request-side fields it has
+no dedicated admin-editor column yet.
+
 Rewrites are part of the same global route table, pushed to every data
 plane with the rest of the route, so they take effect immediately on save
 with no restart. A rule with no rewrite fields behaves exactly as before.
@@ -417,6 +429,52 @@ would mean tracking group per-stream rather than per-instance in the
 Fleet view; noted as a follow-up rather than blocking this feature, since
 it's a display-only gap and doesn't affect actual routing/proxying
 behavior.
+
+**Redirect action.** Instead of proxying to a backend, a matched rule can
+answer the client directly with an HTTP redirect — configured in the
+routes editor's **Redirect** field. When set, the matched request is
+answered with a `Location` response and **never reaches a backend group**
+(so the row's target group is ignored for redirected requests). Syntax:
+
+| Redirect field | Result |
+|----------------|--------|
+| `/new-path` | 302 redirect to `/new-path` (relative) |
+| `https://example.com/new` | 302 redirect to the absolute URL |
+| `https://example.com/new 301` | 301 (permanent) redirect |
+
+A trailing status code is optional; leave it off for the default `302`
+(Found). Only 3xx redirect codes are honoured (`301`, `302`, `303`, `307`,
+`308`); any other value falls back to `302`, so a misconfigured route can
+never emit a non-redirect status here. Leave the field blank to proxy
+normally. Typical uses: force `http`→`https`, retire an old path with a
+permanent `301`, or point a vanity host at its real destination — all
+without standing up a backend for it. Like every other route field, the
+redirect lives in the global route table and takes effect the moment the
+table is saved (no restart). Backed by the `RouteRedirect` proto message
+(`location`, `status_code`) on each `Route`.
+
+**Per-route IP allow/deny (CIDR ACL).** A rule can restrict which client
+IPs may use the route, evaluated **at the edge** like edge auth — a
+rejected client gets `403 Forbidden` and never reaches a backend.
+Configured in the routes editor's **IP ACL** field. Syntax:
+
+| IP ACL field | Result |
+|--------------|--------|
+| `allow 10.0.0.0/8 192.168.1.5` | only clients in those CIDRs/IPs are permitted; everyone else is `403` |
+| `deny 203.0.113.0/24` | clients in that range are `403`; everyone else is allowed |
+
+Entries are CIDR blocks (e.g. `10.0.0.0/8`) or bare IPs (treated as a
+single-host `/32` or `/128`), space-separated after the `allow`/`deny`
+mode word. The client IP is resolved the same way as elsewhere in the data
+plane (honouring `X-Forwarded-For` where configured, otherwise the direct
+peer). Evaluation is **fail-closed**: a mode with no successfully-parsed
+entries disables the ACL rather than leaving a route that matches nothing,
+and an unparseable client IP against an `allow` list is rejected. Leave the
+field blank for no IP restriction (all clients allowed). Because it's
+per-route, different paths/hosts from the same instance can carry different
+(or no) IP restrictions. Backed by the `RouteIPACL` proto message (`mode`,
+`cidrs`) on each `Route`; part of the global route table, so it takes
+effect on save with no restart.
 
 ## Edge authentication (per-route)
 

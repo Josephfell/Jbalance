@@ -493,7 +493,15 @@ type Route struct {
 	// Additional query-parameter conditions that must ALL match (AND
 	// semantics). Empty means no query condition. Lets a rule route on
 	// e.g. `?canary=true` or the presence of a `debug` parameter.
-	QueryMatches  []*QueryMatch `protobuf:"bytes,10,rep,name=query_matches,json=queryMatches,proto3" json:"query_matches,omitempty"`
+	QueryMatches []*QueryMatch `protobuf:"bytes,10,rep,name=query_matches,json=queryMatches,proto3" json:"query_matches,omitempty"`
+	// Redirect action: when set, a matched request is answered directly
+	// with an HTTP redirect and never reaches a backend. Nil/unset means
+	// the request is proxied normally.
+	Redirect *RouteRedirect `protobuf:"bytes,11,opt,name=redirect,proto3" json:"redirect,omitempty"`
+	// IP allow/deny ACL evaluated at the edge (like auth) before the
+	// request is proxied. Nil/unset means no IP restriction (all clients
+	// allowed).
+	IpAcl         *RouteIPACL `protobuf:"bytes,12,opt,name=ip_acl,json=ipAcl,proto3" json:"ip_acl,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -598,6 +606,140 @@ func (x *Route) GetQueryMatches() []*QueryMatch {
 	return nil
 }
 
+func (x *Route) GetRedirect() *RouteRedirect {
+	if x != nil {
+		return x.Redirect
+	}
+	return nil
+}
+
+func (x *Route) GetIpAcl() *RouteIPACL {
+	if x != nil {
+		return x.IpAcl
+	}
+	return nil
+}
+
+// RouteRedirect makes a matched route answer with an HTTP redirect
+// instead of proxying to a backend. The matched request never reaches a
+// backend group.
+type RouteRedirect struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Absolute or relative Location to redirect the client to, e.g.
+	// "https://example.com/new" or "/new-path". Required (an empty
+	// location disables the redirect and the request is proxied normally).
+	Location string `protobuf:"bytes,1,opt,name=location,proto3" json:"location,omitempty"`
+	// HTTP status code to use. 0 defaults to 302 (Found). Only 3xx
+	// redirect codes are honoured (301, 302, 303, 307, 308); any other
+	// value falls back to 302.
+	StatusCode    int32 `protobuf:"varint,2,opt,name=status_code,json=statusCode,proto3" json:"status_code,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RouteRedirect) Reset() {
+	*x = RouteRedirect{}
+	mi := &file_proto_controlplane_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RouteRedirect) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RouteRedirect) ProtoMessage() {}
+
+func (x *RouteRedirect) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_controlplane_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RouteRedirect.ProtoReflect.Descriptor instead.
+func (*RouteRedirect) Descriptor() ([]byte, []int) {
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *RouteRedirect) GetLocation() string {
+	if x != nil {
+		return x.Location
+	}
+	return ""
+}
+
+func (x *RouteRedirect) GetStatusCode() int32 {
+	if x != nil {
+		return x.StatusCode
+	}
+	return 0
+}
+
+// RouteIPACL is a per-route client-IP allow/deny list evaluated at the
+// edge. Entries are CIDR blocks (e.g. "10.0.0.0/8") or bare IPs (treated
+// as /32 or /128). Evaluation is fail-closed on parse errors.
+type RouteIPACL struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Mode: "allow" (only clients in cidrs are permitted; everyone else is
+	// rejected) or "deny" (clients in cidrs are rejected; everyone else is
+	// permitted). Empty or unknown mode disables the ACL (all allowed).
+	Mode string `protobuf:"bytes,1,opt,name=mode,proto3" json:"mode,omitempty"`
+	// CIDR blocks (or bare IPs) the mode applies to.
+	Cidrs         []string `protobuf:"bytes,2,rep,name=cidrs,proto3" json:"cidrs,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RouteIPACL) Reset() {
+	*x = RouteIPACL{}
+	mi := &file_proto_controlplane_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RouteIPACL) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RouteIPACL) ProtoMessage() {}
+
+func (x *RouteIPACL) ProtoReflect() protoreflect.Message {
+	mi := &file_proto_controlplane_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RouteIPACL.ProtoReflect.Descriptor instead.
+func (*RouteIPACL) Descriptor() ([]byte, []int) {
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *RouteIPACL) GetMode() string {
+	if x != nil {
+		return x.Mode
+	}
+	return ""
+}
+
+func (x *RouteIPACL) GetCidrs() []string {
+	if x != nil {
+		return x.Cidrs
+	}
+	return nil
+}
+
 // HeaderMatch is one request-header condition on a route. The named
 // header must be present; when value is non-empty it must also equal
 // value (case-insensitive on the header name per HTTP; the value
@@ -613,7 +755,7 @@ type HeaderMatch struct {
 
 func (x *HeaderMatch) Reset() {
 	*x = HeaderMatch{}
-	mi := &file_proto_controlplane_proto_msgTypes[8]
+	mi := &file_proto_controlplane_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -625,7 +767,7 @@ func (x *HeaderMatch) String() string {
 func (*HeaderMatch) ProtoMessage() {}
 
 func (x *HeaderMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_controlplane_proto_msgTypes[8]
+	mi := &file_proto_controlplane_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -638,7 +780,7 @@ func (x *HeaderMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HeaderMatch.ProtoReflect.Descriptor instead.
 func (*HeaderMatch) Descriptor() ([]byte, []int) {
-	return file_proto_controlplane_proto_rawDescGZIP(), []int{8}
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *HeaderMatch) GetName() string {
@@ -669,7 +811,7 @@ type QueryMatch struct {
 
 func (x *QueryMatch) Reset() {
 	*x = QueryMatch{}
-	mi := &file_proto_controlplane_proto_msgTypes[9]
+	mi := &file_proto_controlplane_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -681,7 +823,7 @@ func (x *QueryMatch) String() string {
 func (*QueryMatch) ProtoMessage() {}
 
 func (x *QueryMatch) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_controlplane_proto_msgTypes[9]
+	mi := &file_proto_controlplane_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -694,7 +836,7 @@ func (x *QueryMatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryMatch.ProtoReflect.Descriptor instead.
 func (*QueryMatch) Descriptor() ([]byte, []int) {
-	return file_proto_controlplane_proto_rawDescGZIP(), []int{9}
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *QueryMatch) GetName() string {
@@ -737,7 +879,7 @@ type RouteRewrite struct {
 
 func (x *RouteRewrite) Reset() {
 	*x = RouteRewrite{}
-	mi := &file_proto_controlplane_proto_msgTypes[10]
+	mi := &file_proto_controlplane_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -749,7 +891,7 @@ func (x *RouteRewrite) String() string {
 func (*RouteRewrite) ProtoMessage() {}
 
 func (x *RouteRewrite) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_controlplane_proto_msgTypes[10]
+	mi := &file_proto_controlplane_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -762,7 +904,7 @@ func (x *RouteRewrite) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteRewrite.ProtoReflect.Descriptor instead.
 func (*RouteRewrite) Descriptor() ([]byte, []int) {
-	return file_proto_controlplane_proto_rawDescGZIP(), []int{10}
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *RouteRewrite) GetSetRequestHeaders() map[string]string {
@@ -831,7 +973,7 @@ type RouteAuth struct {
 
 func (x *RouteAuth) Reset() {
 	*x = RouteAuth{}
-	mi := &file_proto_controlplane_proto_msgTypes[11]
+	mi := &file_proto_controlplane_proto_msgTypes[13]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -843,7 +985,7 @@ func (x *RouteAuth) String() string {
 func (*RouteAuth) ProtoMessage() {}
 
 func (x *RouteAuth) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_controlplane_proto_msgTypes[11]
+	mi := &file_proto_controlplane_proto_msgTypes[13]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -856,7 +998,7 @@ func (x *RouteAuth) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteAuth.ProtoReflect.Descriptor instead.
 func (*RouteAuth) Descriptor() ([]byte, []int) {
-	return file_proto_controlplane_proto_rawDescGZIP(), []int{11}
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{13}
 }
 
 func (x *RouteAuth) GetMode() string {
@@ -923,7 +1065,7 @@ type RouteTarget struct {
 
 func (x *RouteTarget) Reset() {
 	*x = RouteTarget{}
-	mi := &file_proto_controlplane_proto_msgTypes[12]
+	mi := &file_proto_controlplane_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -935,7 +1077,7 @@ func (x *RouteTarget) String() string {
 func (*RouteTarget) ProtoMessage() {}
 
 func (x *RouteTarget) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_controlplane_proto_msgTypes[12]
+	mi := &file_proto_controlplane_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -948,7 +1090,7 @@ func (x *RouteTarget) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteTarget.ProtoReflect.Descriptor instead.
 func (*RouteTarget) Descriptor() ([]byte, []int) {
-	return file_proto_controlplane_proto_rawDescGZIP(), []int{12}
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *RouteTarget) GetGroup() string {
@@ -982,7 +1124,7 @@ type RouteTable struct {
 
 func (x *RouteTable) Reset() {
 	*x = RouteTable{}
-	mi := &file_proto_controlplane_proto_msgTypes[13]
+	mi := &file_proto_controlplane_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -994,7 +1136,7 @@ func (x *RouteTable) String() string {
 func (*RouteTable) ProtoMessage() {}
 
 func (x *RouteTable) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_controlplane_proto_msgTypes[13]
+	mi := &file_proto_controlplane_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1007,7 +1149,7 @@ func (x *RouteTable) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use RouteTable.ProtoReflect.Descriptor instead.
 func (*RouteTable) Descriptor() ([]byte, []int) {
-	return file_proto_controlplane_proto_rawDescGZIP(), []int{13}
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *RouteTable) GetRoutes() []*Route {
@@ -1045,7 +1187,7 @@ type GroupMetrics struct {
 
 func (x *GroupMetrics) Reset() {
 	*x = GroupMetrics{}
-	mi := &file_proto_controlplane_proto_msgTypes[14]
+	mi := &file_proto_controlplane_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1057,7 +1199,7 @@ func (x *GroupMetrics) String() string {
 func (*GroupMetrics) ProtoMessage() {}
 
 func (x *GroupMetrics) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_controlplane_proto_msgTypes[14]
+	mi := &file_proto_controlplane_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1070,7 +1212,7 @@ func (x *GroupMetrics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GroupMetrics.ProtoReflect.Descriptor instead.
 func (*GroupMetrics) Descriptor() ([]byte, []int) {
-	return file_proto_controlplane_proto_rawDescGZIP(), []int{14}
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *GroupMetrics) GetGroup() string {
@@ -1118,7 +1260,7 @@ type MetricsReport struct {
 
 func (x *MetricsReport) Reset() {
 	*x = MetricsReport{}
-	mi := &file_proto_controlplane_proto_msgTypes[15]
+	mi := &file_proto_controlplane_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1130,7 +1272,7 @@ func (x *MetricsReport) String() string {
 func (*MetricsReport) ProtoMessage() {}
 
 func (x *MetricsReport) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_controlplane_proto_msgTypes[15]
+	mi := &file_proto_controlplane_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1143,7 +1285,7 @@ func (x *MetricsReport) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricsReport.ProtoReflect.Descriptor instead.
 func (*MetricsReport) Descriptor() ([]byte, []int) {
-	return file_proto_controlplane_proto_rawDescGZIP(), []int{15}
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{17}
 }
 
 func (x *MetricsReport) GetInstanceId() string {
@@ -1168,7 +1310,7 @@ type MetricsReportAck struct {
 
 func (x *MetricsReportAck) Reset() {
 	*x = MetricsReportAck{}
-	mi := &file_proto_controlplane_proto_msgTypes[16]
+	mi := &file_proto_controlplane_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1180,7 +1322,7 @@ func (x *MetricsReportAck) String() string {
 func (*MetricsReportAck) ProtoMessage() {}
 
 func (x *MetricsReportAck) ProtoReflect() protoreflect.Message {
-	mi := &file_proto_controlplane_proto_msgTypes[16]
+	mi := &file_proto_controlplane_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1193,7 +1335,7 @@ func (x *MetricsReportAck) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MetricsReportAck.ProtoReflect.Descriptor instead.
 func (*MetricsReportAck) Descriptor() ([]byte, []int) {
-	return file_proto_controlplane_proto_rawDescGZIP(), []int{16}
+	return file_proto_controlplane_proto_rawDescGZIP(), []int{18}
 }
 
 var File_proto_controlplane_proto protoreflect.FileDescriptor
@@ -1230,7 +1372,7 @@ const file_proto_controlplane_proto_rawDesc = "" +
 	"\x0fHealthReportAck\"6\n" +
 	"\x13StreamRoutesRequest\x12\x1f\n" +
 	"\vinstance_id\x18\x01 \x01(\tR\n" +
-	"instanceId\"\xa2\x03\n" +
+	"instanceId\"\x8c\x04\n" +
 	"\x05Route\x12\x12\n" +
 	"\x04host\x18\x01 \x01(\tR\x04host\x12\x1f\n" +
 	"\vpath_prefix\x18\x02 \x01(\tR\n" +
@@ -1243,7 +1385,17 @@ const file_proto_controlplane_proto_rawDesc = "" +
 	"\x04auth\x18\b \x01(\v2\x17.controlplane.RouteAuthR\x04auth\x12@\n" +
 	"\x0eheader_matches\x18\t \x03(\v2\x19.controlplane.HeaderMatchR\rheaderMatches\x12=\n" +
 	"\rquery_matches\x18\n" +
-	" \x03(\v2\x18.controlplane.QueryMatchR\fqueryMatches\"7\n" +
+	" \x03(\v2\x18.controlplane.QueryMatchR\fqueryMatches\x127\n" +
+	"\bredirect\x18\v \x01(\v2\x1b.controlplane.RouteRedirectR\bredirect\x12/\n" +
+	"\x06ip_acl\x18\f \x01(\v2\x18.controlplane.RouteIPACLR\x05ipAcl\"L\n" +
+	"\rRouteRedirect\x12\x1a\n" +
+	"\blocation\x18\x01 \x01(\tR\blocation\x12\x1f\n" +
+	"\vstatus_code\x18\x02 \x01(\x05R\n" +
+	"statusCode\"6\n" +
+	"\n" +
+	"RouteIPACL\x12\x12\n" +
+	"\x04mode\x18\x01 \x01(\tR\x04mode\x12\x14\n" +
+	"\x05cidrs\x18\x02 \x03(\tR\x05cidrs\"7\n" +
 	"\vHeaderMatch\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x14\n" +
 	"\x05value\x18\x02 \x01(\tR\x05value\"6\n" +
@@ -1309,7 +1461,7 @@ func file_proto_controlplane_proto_rawDescGZIP() []byte {
 	return file_proto_controlplane_proto_rawDescData
 }
 
-var file_proto_controlplane_proto_msgTypes = make([]protoimpl.MessageInfo, 19)
+var file_proto_controlplane_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_proto_controlplane_proto_goTypes = []any{
 	(*StreamBackendsRequest)(nil), // 0: controlplane.StreamBackendsRequest
 	(*Backend)(nil),               // 1: controlplane.Backend
@@ -1319,43 +1471,47 @@ var file_proto_controlplane_proto_goTypes = []any{
 	(*HealthReportAck)(nil),       // 5: controlplane.HealthReportAck
 	(*StreamRoutesRequest)(nil),   // 6: controlplane.StreamRoutesRequest
 	(*Route)(nil),                 // 7: controlplane.Route
-	(*HeaderMatch)(nil),           // 8: controlplane.HeaderMatch
-	(*QueryMatch)(nil),            // 9: controlplane.QueryMatch
-	(*RouteRewrite)(nil),          // 10: controlplane.RouteRewrite
-	(*RouteAuth)(nil),             // 11: controlplane.RouteAuth
-	(*RouteTarget)(nil),           // 12: controlplane.RouteTarget
-	(*RouteTable)(nil),            // 13: controlplane.RouteTable
-	(*GroupMetrics)(nil),          // 14: controlplane.GroupMetrics
-	(*MetricsReport)(nil),         // 15: controlplane.MetricsReport
-	(*MetricsReportAck)(nil),      // 16: controlplane.MetricsReportAck
-	nil,                           // 17: controlplane.RouteRewrite.SetRequestHeadersEntry
-	nil,                           // 18: controlplane.RouteRewrite.SetResponseHeadersEntry
+	(*RouteRedirect)(nil),         // 8: controlplane.RouteRedirect
+	(*RouteIPACL)(nil),            // 9: controlplane.RouteIPACL
+	(*HeaderMatch)(nil),           // 10: controlplane.HeaderMatch
+	(*QueryMatch)(nil),            // 11: controlplane.QueryMatch
+	(*RouteRewrite)(nil),          // 12: controlplane.RouteRewrite
+	(*RouteAuth)(nil),             // 13: controlplane.RouteAuth
+	(*RouteTarget)(nil),           // 14: controlplane.RouteTarget
+	(*RouteTable)(nil),            // 15: controlplane.RouteTable
+	(*GroupMetrics)(nil),          // 16: controlplane.GroupMetrics
+	(*MetricsReport)(nil),         // 17: controlplane.MetricsReport
+	(*MetricsReportAck)(nil),      // 18: controlplane.MetricsReportAck
+	nil,                           // 19: controlplane.RouteRewrite.SetRequestHeadersEntry
+	nil,                           // 20: controlplane.RouteRewrite.SetResponseHeadersEntry
 }
 var file_proto_controlplane_proto_depIdxs = []int32{
 	1,  // 0: controlplane.BackendSet.backends:type_name -> controlplane.Backend
 	3,  // 1: controlplane.HealthReport.backends:type_name -> controlplane.BackendHealth
-	12, // 2: controlplane.Route.split:type_name -> controlplane.RouteTarget
-	10, // 3: controlplane.Route.rewrite:type_name -> controlplane.RouteRewrite
-	11, // 4: controlplane.Route.auth:type_name -> controlplane.RouteAuth
-	8,  // 5: controlplane.Route.header_matches:type_name -> controlplane.HeaderMatch
-	9,  // 6: controlplane.Route.query_matches:type_name -> controlplane.QueryMatch
-	17, // 7: controlplane.RouteRewrite.set_request_headers:type_name -> controlplane.RouteRewrite.SetRequestHeadersEntry
-	18, // 8: controlplane.RouteRewrite.set_response_headers:type_name -> controlplane.RouteRewrite.SetResponseHeadersEntry
-	7,  // 9: controlplane.RouteTable.routes:type_name -> controlplane.Route
-	14, // 10: controlplane.MetricsReport.groups:type_name -> controlplane.GroupMetrics
-	0,  // 11: controlplane.ControlPlane.StreamBackends:input_type -> controlplane.StreamBackendsRequest
-	4,  // 12: controlplane.ControlPlane.ReportHealth:input_type -> controlplane.HealthReport
-	6,  // 13: controlplane.ControlPlane.StreamRoutes:input_type -> controlplane.StreamRoutesRequest
-	15, // 14: controlplane.ControlPlane.ReportMetrics:input_type -> controlplane.MetricsReport
-	2,  // 15: controlplane.ControlPlane.StreamBackends:output_type -> controlplane.BackendSet
-	5,  // 16: controlplane.ControlPlane.ReportHealth:output_type -> controlplane.HealthReportAck
-	13, // 17: controlplane.ControlPlane.StreamRoutes:output_type -> controlplane.RouteTable
-	16, // 18: controlplane.ControlPlane.ReportMetrics:output_type -> controlplane.MetricsReportAck
-	15, // [15:19] is the sub-list for method output_type
-	11, // [11:15] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	14, // 2: controlplane.Route.split:type_name -> controlplane.RouteTarget
+	12, // 3: controlplane.Route.rewrite:type_name -> controlplane.RouteRewrite
+	13, // 4: controlplane.Route.auth:type_name -> controlplane.RouteAuth
+	10, // 5: controlplane.Route.header_matches:type_name -> controlplane.HeaderMatch
+	11, // 6: controlplane.Route.query_matches:type_name -> controlplane.QueryMatch
+	8,  // 7: controlplane.Route.redirect:type_name -> controlplane.RouteRedirect
+	9,  // 8: controlplane.Route.ip_acl:type_name -> controlplane.RouteIPACL
+	19, // 9: controlplane.RouteRewrite.set_request_headers:type_name -> controlplane.RouteRewrite.SetRequestHeadersEntry
+	20, // 10: controlplane.RouteRewrite.set_response_headers:type_name -> controlplane.RouteRewrite.SetResponseHeadersEntry
+	7,  // 11: controlplane.RouteTable.routes:type_name -> controlplane.Route
+	16, // 12: controlplane.MetricsReport.groups:type_name -> controlplane.GroupMetrics
+	0,  // 13: controlplane.ControlPlane.StreamBackends:input_type -> controlplane.StreamBackendsRequest
+	4,  // 14: controlplane.ControlPlane.ReportHealth:input_type -> controlplane.HealthReport
+	6,  // 15: controlplane.ControlPlane.StreamRoutes:input_type -> controlplane.StreamRoutesRequest
+	17, // 16: controlplane.ControlPlane.ReportMetrics:input_type -> controlplane.MetricsReport
+	2,  // 17: controlplane.ControlPlane.StreamBackends:output_type -> controlplane.BackendSet
+	5,  // 18: controlplane.ControlPlane.ReportHealth:output_type -> controlplane.HealthReportAck
+	15, // 19: controlplane.ControlPlane.StreamRoutes:output_type -> controlplane.RouteTable
+	18, // 20: controlplane.ControlPlane.ReportMetrics:output_type -> controlplane.MetricsReportAck
+	17, // [17:21] is the sub-list for method output_type
+	13, // [13:17] is the sub-list for method input_type
+	13, // [13:13] is the sub-list for extension type_name
+	13, // [13:13] is the sub-list for extension extendee
+	0,  // [0:13] is the sub-list for field type_name
 }
 
 func init() { file_proto_controlplane_proto_init() }
@@ -1369,7 +1525,7 @@ func file_proto_controlplane_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_proto_controlplane_proto_rawDesc), len(file_proto_controlplane_proto_rawDesc)),
 			NumEnums:      0,
-			NumMessages:   19,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -384,6 +384,8 @@ type routeRow struct {
 	ReqHeaders  string
 	Auth        string
 	Match       string
+	Redirect    string
+	IPACL       string
 }
 
 func routesToRows(routes []controlplane.Route) []routeRow {
@@ -402,6 +404,8 @@ func routesToRows(routes []controlplane.Route) []routeRow {
 			ReqHeaders:  reqHdrs,
 			Auth:        formatAuth(r.Auth),
 			Match:       formatMatch(r.HeaderMatches, r.QueryMatches),
+			Redirect:    formatRedirect(r.Redirect),
+			IPACL:       formatIPACL(r.IPACL),
 		}
 	}
 	return rows
@@ -470,6 +474,8 @@ func (s *Server) handleRoutesSubmit(w http.ResponseWriter, r *http.Request) {
 	reqHeaders := r.Form["req_headers"]
 	auths := r.Form["auth"]
 	matches := r.Form["match"]
+	redirects := r.Form["redirect"]
+	ipACLs := r.Form["ip_acl"]
 
 	n := len(hosts)
 	type indexed struct {
@@ -500,6 +506,8 @@ func (s *Server) handleRoutesSubmit(w http.ResponseWriter, r *http.Request) {
 				Auth:          parseAuth(valueAt(auths, i)),
 				HeaderMatches: headerMatches,
 				QueryMatches:  queryMatches,
+				Redirect:      parseRedirect(valueAt(redirects, i)),
+				IPACL:         parseIPACL(valueAt(ipACLs, i)),
 			},
 		})
 	}
@@ -807,6 +815,77 @@ func formatMatch(headers []controlplane.HeaderMatch, queries []controlplane.Quer
 		}
 	}
 	return strings.Join(lines, "\n")
+}
+
+// parseRedirect parses the routes editor's redirect field into a
+// RouteRedirect. The field is "location" or "location status" (e.g.
+// "/new" or "https://example.com 301"). An empty field means no
+// redirect (nil). An unparseable status is left 0 (the data plane
+// defaults it to 302).
+func parseRedirect(s string) *controlplane.RouteRedirect {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	fields := strings.Fields(s)
+	loc := fields[0]
+	if loc == "" {
+		return nil
+	}
+	rd := &controlplane.RouteRedirect{Location: loc}
+	if len(fields) > 1 {
+		if code, err := strconv.Atoi(fields[1]); err == nil {
+			rd.StatusCode = int32(code)
+		}
+	}
+	return rd
+}
+
+// formatRedirect renders a RouteRedirect back into the editor field
+// ("location" or "location status"), so a saved redirect round-trips.
+func formatRedirect(rd *controlplane.RouteRedirect) string {
+	if rd == nil || rd.Location == "" {
+		return ""
+	}
+	if rd.StatusCode == 0 {
+		return rd.Location
+	}
+	return rd.Location + " " + strconv.Itoa(int(rd.StatusCode))
+}
+
+// parseIPACL parses the routes editor's IP-ACL field into a RouteIPACL.
+// The field's first token is the mode ("allow" or "deny") and the rest
+// are CIDRs / bare IPs, whitespace- or comma-separated, e.g.
+// "allow 10.0.0.0/8 192.168.1.5". An empty field, or a mode other than
+// allow/deny, or no CIDRs means no ACL (nil).
+func parseIPACL(s string) *controlplane.RouteIPACL {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	// Normalise commas to spaces so both separators work.
+	fields := strings.Fields(strings.ReplaceAll(s, ",", " "))
+	if len(fields) == 0 {
+		return nil
+	}
+	mode := strings.ToLower(fields[0])
+	if mode != "allow" && mode != "deny" {
+		return nil
+	}
+	cidrs := fields[1:]
+	if len(cidrs) == 0 {
+		return nil
+	}
+	return &controlplane.RouteIPACL{Mode: mode, CIDRs: cidrs}
+}
+
+// formatIPACL renders a RouteIPACL back into the editor field
+// ("mode cidr cidr ..."), so a saved ACL round-trips.
+func formatIPACL(a *controlplane.RouteIPACL) string {
+	if a == nil || a.Mode == "" || len(a.CIDRs) == 0 {
+		return ""
+	}
+	return a.Mode + " " + strings.Join(a.CIDRs, " ")
 }
 
 // metricsChartPoint is the small JSON shape the dashboard's chart JS
