@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html/template"
 	"math"
@@ -520,6 +521,10 @@ func (s *Server) handleRoutesSubmit(w http.ResponseWriter, r *http.Request) {
 
 	if err := s.state.SetRoutes(routes); err != nil {
 		s.audit.Record(AuditRoutesChanged, s.clientIP(r), "route table update failed: "+err.Error())
+		if errors.Is(err, controlplane.ErrInvalidRoute) {
+			http.Error(w, "route table not saved: "+err.Error(), http.StatusBadRequest)
+			return
+		}
 	} else {
 		s.audit.Record(AuditRoutesChanged, s.clientIP(r), fmt.Sprintf("route table updated (%d rule(s))", len(routes)))
 	}
@@ -856,8 +861,10 @@ func formatRedirect(rd *controlplane.RouteRedirect) string {
 // parseIPACL parses the routes editor's IP-ACL field into a RouteIPACL.
 // The field's first token is the mode ("allow" or "deny") and the rest
 // are CIDRs / bare IPs, whitespace- or comma-separated, e.g.
-// "allow 10.0.0.0/8 192.168.1.5". An empty field, or a mode other than
-// allow/deny, or no CIDRs means no ACL (nil).
+// "allow 10.0.0.0/8 192.168.1.5". An empty field means no ACL (nil). Any
+// other field is returned as written (bad mode, no CIDRs, bad entries
+// included) so route validation rejects it instead of it being silently
+// dropped, which would leave the route open.
 func parseIPACL(s string) *controlplane.RouteIPACL {
 	s = strings.TrimSpace(s)
 	if s == "" {
@@ -868,15 +875,7 @@ func parseIPACL(s string) *controlplane.RouteIPACL {
 	if len(fields) == 0 {
 		return nil
 	}
-	mode := strings.ToLower(fields[0])
-	if mode != "allow" && mode != "deny" {
-		return nil
-	}
-	cidrs := fields[1:]
-	if len(cidrs) == 0 {
-		return nil
-	}
-	return &controlplane.RouteIPACL{Mode: mode, CIDRs: cidrs}
+	return &controlplane.RouteIPACL{Mode: strings.ToLower(fields[0]), CIDRs: fields[1:]}
 }
 
 // formatIPACL renders a RouteIPACL back into the editor field

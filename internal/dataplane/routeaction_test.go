@@ -2,6 +2,7 @@ package dataplane
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -134,8 +135,7 @@ func TestIPACLFromProto_DisabledCases(t *testing.T) {
 	}{
 		{"nil", nil},
 		{"empty mode", &pb.RouteIPACL{Mode: "", Cidrs: []string{"10.0.0.0/8"}}},
-		{"unknown mode", &pb.RouteIPACL{Mode: "block", Cidrs: []string{"10.0.0.0/8"}}},
-		{"allow mode but no parseable nets", &pb.RouteIPACL{Mode: "allow", Cidrs: []string{"", "not-an-ip", "999.999/8"}}},
+		{"deny mode but no parseable nets", &pb.RouteIPACL{Mode: "deny", Cidrs: []string{"", "not-an-ip"}}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -208,10 +208,103 @@ func TestIPACLIPv6(t *testing.T) {
 	}
 }
 
+// F2: a configured mode that cannot be enforced must fail closed.
+func TestIPACLFromProto_FailsClosed(t *testing.T) {
+	cases := []struct {
+		name string
+		in   *pb.RouteIPACL
+	}{
+		{"unknown mode", &pb.RouteIPACL{Mode: "block", Cidrs: []string{"10.0.0.0/8"}}},
+		{"allow, no entries", &pb.RouteIPACL{Mode: "allow"}},
+		{"allow, no parseable nets", &pb.RouteIPACL{Mode: "allow", Cidrs: []string{"", "not-an-ip", "10.0.0.0/33"}}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			acl := ipACLFromProto(c.in)
+			if !acl.enabled() {
+				t.Fatal("expected ACL to stay enabled")
+			}
+			for _, ip := range []string{"10.1.2.3", "8.8.8.8", ""} {
+				if acl.allows(ip) {
+					t.Errorf("broken ACL must deny %q", ip)
+				}
+			}
+		})
+	}
+}
+
+func mustNets(t *testing.T, entries ...string) []*net.IPNet {
+	t.Helper()
+	n, err := ParseTrustedProxies(entries)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return n
+}
+
+// F1/F3: the ACL client IP comes from the TCP peer unless the peer is a
+// trusted proxy, in which case the right-most untrusted XFF hop is used.
+func TestACLClientIP(t *testing.T) {
+	trusted := mustNets(t, "192.0.2.0/24", "2001:db8::1")
+	cases := []struct {
+		name    string
+		remote  string
+		xff     []string
+		trusted []*net.IPNet
+		want    string
+	}{
+		{"plain ipv4 peer", "203.0.113.9:4000", nil, nil, "203.0.113.9"},
+		{"ipv6 loopback", "[::1]:80", nil, nil, "::1"},
+		{"ipv4-mapped ipv6", "[::ffff:10.0.0.1]:80", nil, nil, "10.0.0.1"},
+		{"ipv6 zone dropped", "[fe80::1%eth0]:80", nil, nil, "fe80::1"},
+		{"no port", "203.0.113.9", nil, nil, "203.0.113.9"},
+		{"garbage peer fails closed", "not-an-ip:80", nil, nil, ""},
+		{"xff ignored when no trusted proxies", "203.0.113.9:4000", []string{"10.1.2.3"}, nil, "203.0.113.9"},
+		{"xff ignored from untrusted peer", "203.0.113.9:4000", []string{"10.1.2.3"}, trusted, "203.0.113.9"},
+		{"trusted peer, rightmost untrusted hop", "192.0.2.5:4000", []string{"10.9.9.9, 198.51.100.7"}, trusted, "198.51.100.7"},
+		{"spoofed leftmost entry is not used", "192.0.2.5:4000", []string{"10.1.2.3, 198.51.100.7, 192.0.2.8"}, trusted, "198.51.100.7"},
+		{"multiple header lines", "192.0.2.5:4000", []string{"10.1.2.3", "198.51.100.7"}, trusted, "198.51.100.7"},
+		{"trusted peer without header is the client", "192.0.2.5:4000", nil, trusted, "192.0.2.5"},
+		{"all hops trusted", "192.0.2.5:4000", []string{"192.0.2.6"}, trusted, "192.0.2.5"},
+		{"malformed chain fails closed", "192.0.2.5:4000", []string{"198.51.100.7, bogus"}, trusted, ""},
+		{"trusted ipv6 peer", "[2001:db8::1]:443", []string{"198.51.100.7"}, trusted, "198.51.100.7"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r.RemoteAddr = c.remote
+			for _, h := range c.xff {
+				r.Header.Add("X-Forwarded-For", h)
+			}
+			if got := aclClientIP(r, c.trusted); got != c.want {
+				t.Errorf("aclClientIP = %q, want %q", got, c.want)
+			}
+		})
+	}
+}
+
+func TestParseTrustedProxies(t *testing.T) {
+	if n, err := ParseTrustedProxies([]string{"", " 10.0.0.0/8 ", "192.0.2.1"}); err != nil || len(n) != 2 {
+		t.Fatalf("got %v, %v", n, err)
+	}
+	if _, err := ParseTrustedProxies([]string{"10.0.0.0/33"}); err == nil {
+		t.Error("expected error for a bad entry")
+	}
+}
+
+// F3: the access-log client IP no longer keeps brackets on IPv6 peers.
+func TestClientIP_IPv6Peer(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r.RemoteAddr = "[::1]:80"
+	if got := clientIP(r); got != "::1" {
+		t.Errorf("clientIP = %q, want ::1", got)
+	}
+}
+
 // TestProxy_IPACLRejectsAndAllows proves the edge wiring: a client outside
 // an allow-list gets 403 and never reaches the backend; an allowed client
-// (identified via X-Forwarded-For, matching clientIP resolution) proxies
-// normally.
+// (identified by its TCP peer address) proxies normally. A spoofed
+// X-Forwarded-For from an untrusted peer must NOT bypass the allow-list.
 func TestProxy_IPACLRejectsAndAllows(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -236,7 +329,7 @@ func TestProxy_IPACLRejectsAndAllows(t *testing.T) {
 	// Denied client (not in 10.0.0.0/8): 403, backend never reached.
 	recDeny := httptest.NewRecorder()
 	reqDeny := httptest.NewRequest(http.MethodGet, "/api/users", nil)
-	reqDeny.Header.Set("X-Forwarded-For", "8.8.8.8")
+	reqDeny.RemoteAddr = "8.8.8.8:5555"
 	proxy.Handler().ServeHTTP(recDeny, reqDeny)
 	if recDeny.Code != http.StatusForbidden {
 		t.Fatalf("expected 403 for denied client, got %d: %s", recDeny.Code, recDeny.Body.String())
@@ -248,9 +341,48 @@ func TestProxy_IPACLRejectsAndAllows(t *testing.T) {
 	// Allowed client (inside 10.0.0.0/8): proxies to the backend.
 	recAllow := httptest.NewRecorder()
 	reqAllow := httptest.NewRequest(http.MethodGet, "/api/users", nil)
-	reqAllow.Header.Set("X-Forwarded-For", "10.1.2.3")
+	reqAllow.RemoteAddr = "10.1.2.3:5555"
 	proxy.Handler().ServeHTTP(recAllow, reqAllow)
 	if recAllow.Code != http.StatusOK || recAllow.Body.String() != "api" {
 		t.Errorf("allowed client should proxy normally, got %d %q", recAllow.Code, recAllow.Body.String())
+	}
+
+	// Spoofed XFF from an untrusted peer: still 403, backend not reached.
+	recSpoof := httptest.NewRecorder()
+	reqSpoof := httptest.NewRequest(http.MethodGet, "/api/users", nil)
+	reqSpoof.RemoteAddr = "8.8.8.8:5555"
+	reqSpoof.Header.Set("X-Forwarded-For", "10.1.2.3")
+	proxy.Handler().ServeHTTP(recSpoof, reqSpoof)
+	if recSpoof.Code != http.StatusForbidden {
+		t.Fatalf("X-Forwarded-For from an untrusted peer must not bypass the allow-list, got %d", recSpoof.Code)
+	}
+
+	// With the peer configured as a trusted proxy, XFF is honoured.
+	_, tnet, _ := net.ParseCIDR("8.8.8.0/24")
+	trustedProxy := NewProxy(routes, groups, nil, ProxyConfig{TrustedProxies: []*net.IPNet{tnet}})
+	recTrusted := httptest.NewRecorder()
+	reqTrusted := httptest.NewRequest(http.MethodGet, "/api/users", nil)
+	reqTrusted.RemoteAddr = "8.8.8.8:5555"
+	reqTrusted.Header.Set("X-Forwarded-For", "10.1.2.3")
+	trustedProxy.Handler().ServeHTTP(recTrusted, reqTrusted)
+	if recTrusted.Code != http.StatusOK {
+		t.Errorf("trusted proxy with allowed client in XFF should proxy, got %d", recTrusted.Code)
+	}
+}
+
+// TestProxy_BrokenAllowACLDeniesAll proves the end-to-end fail-closed
+// path: an allow ACL with no usable entries must 403, not open the route.
+func TestProxy_BrokenAllowACLDeniesAll(t *testing.T) {
+	routes := NewRouteTable("web-tier")
+	routes.Update(&pb.RouteTable{Version: 1, Routes: []*pb.Route{
+		{PathPrefix: "/", TargetGroup: "web-tier", IpAcl: &pb.RouteIPACL{Mode: "allow", Cidrs: []string{"10.0.0.0/33"}}},
+	}})
+	proxy := NewProxy(routes, nil, nil, ProxyConfig{})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.RemoteAddr = "10.1.2.3:1"
+	proxy.Handler().ServeHTTP(rec, req)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("expected 403, got %d", rec.Code)
 	}
 }

@@ -89,6 +89,10 @@ type Server struct {
 	sticky     *StickyStore
 	rateLimits *RateLimitStore
 
+	// redirectHosts, when non-empty, restricts absolute redirect targets
+	// to these hostnames (see ValidateRoute).
+	redirectHosts []string
+
 	mu   sync.Mutex
 	subs map[string]map[chan *pb.BackendSet]struct{} // group -> set of subscriber channels
 	last map[string]*pb.BackendSet                   // group -> last known backend set (for version tracking + late joiners)
@@ -256,9 +260,17 @@ func (s *Server) RateLimit(group string) RateLimitConfig {
 	return s.rateLimits.Get(group)
 }
 
+// SetRedirectAllowedHosts restricts absolute redirect targets in the route
+// table to the given hostnames. Empty (the default) allows any host. Call
+// before serving.
+func (s *Server) SetRedirectAllowedHosts(hosts []string) { s.redirectHosts = hosts }
+
 // SetRoutes replaces the entire L7 route table and immediately pushes it
 // to every data plane instance currently subscribed via StreamRoutes.
 func (s *Server) SetRoutes(routes []Route) error {
+	if err := ValidateRoutes(routes, s.redirectHosts); err != nil {
+		return err
+	}
 	if err := s.routes.Set(routes); err != nil {
 		return err
 	}
