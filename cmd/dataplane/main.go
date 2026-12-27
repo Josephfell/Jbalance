@@ -87,6 +87,7 @@ func main() {
 	proxyResponseTimeout := flag.Duration("proxy-response-timeout", envflag.Duration("LB_PROXY_RESPONSE_TIMEOUT", 30*time.Second), "(http mode) timeout waiting for a backend's response headers; 0 disables the limit [env: LB_PROXY_RESPONSE_TIMEOUT]")
 	proxyMaxRetries := flag.Int("proxy-max-retries", envflag.Int("LB_PROXY_MAX_RETRIES", 1), "(http mode) additional backends to try after a connection-level failure, for bodyless idempotent requests only [env: LB_PROXY_MAX_RETRIES]")
 	proxyRetryBackoff := flag.Duration("proxy-retry-backoff", envflag.Duration("LB_PROXY_RETRY_BACKOFF", 50*time.Millisecond), "(http mode) base delay between retry attempts (linear backoff) [env: LB_PROXY_RETRY_BACKOFF]")
+	trustedProxies := flag.String("trusted-proxies", envflag.String("LB_TRUSTED_PROXIES", ""), "(http mode) comma-separated CIDRs/IPs of reverse proxies whose X-Forwarded-For is trusted for per-route IP ACLs. Empty (default) ignores X-Forwarded-For and uses the TCP peer address [env: LB_TRUSTED_PROXIES]")
 	tcpDialTimeout := flag.Duration("tcp-dial-timeout", envflag.Duration("LB_TCP_DIAL_TIMEOUT", 5*time.Second), "(tcp mode) timeout for connecting to the selected backend [env: LB_TCP_DIAL_TIMEOUT]")
 	shutdownGrace := flag.Duration("shutdown-grace", envflag.Duration("LB_SHUTDOWN_GRACE", 5*time.Second), "how long to wait for in-flight requests/connections to drain on shutdown before forcing close [env: LB_SHUTDOWN_GRACE]")
 
@@ -379,12 +380,17 @@ func main() {
 	routeSub := dataplane.NewRouteSubscriber(*controlPlaneAddr, id, routes, cpTLSConfig, *cpAuthToken)
 	go routeSub.Run(ctx)
 
+	trustedNets, err := dataplane.ParseTrustedProxies(strings.Split(*trustedProxies, ","))
+	if err != nil {
+		fatal("invalid -trusted-proxies", "error", err)
+	}
 	proxy := dataplane.NewProxy(routes, groups, metrics, dataplane.ProxyConfig{
 		ConnectTimeout:  *proxyConnectTimeout,
 		ResponseTimeout: *proxyResponseTimeout,
 		MaxRetries:      *proxyMaxRetries,
 		RetryBackoff:    *proxyRetryBackoff,
 		BackendProtocol: *backendProtocol,
+		TrustedProxies:  trustedNets,
 	})
 
 	mux := http.NewServeMux()

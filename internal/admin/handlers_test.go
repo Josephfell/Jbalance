@@ -2,6 +2,7 @@ package admin
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -1248,5 +1249,44 @@ func TestHandler_RateLimitSubmit_EnablesWithRPSAndBurst(t *testing.T) {
 	call := spy.rateLimitCalls[0]
 	if call.group != "g1" || !call.cfg.Enabled || call.cfg.RPS != 25 || call.cfg.Burst != 50 {
 		t.Errorf("unexpected SetRateLimit call: %+v", call)
+	}
+}
+
+func TestParseIPACL_KeepsInvalidInputForValidation(t *testing.T) {
+	if parseIPACL("") != nil {
+		t.Error("empty field must mean no ACL")
+	}
+	for _, in := range []string{"alow 10.0.0.0/8", "allow", "allow 10.0.0.0/33"} {
+		if parseIPACL(in) == nil {
+			t.Errorf("%q must not be silently dropped (that would open the route)", in)
+		}
+	}
+	if a := parseIPACL("ALLOW 10.0.0.0/8, 192.168.1.5"); a == nil || a.Mode != "allow" || len(a.CIDRs) != 2 {
+		t.Errorf("unexpected parse: %+v", a)
+	}
+}
+
+func TestHandler_RoutesSubmit_InvalidRouteIs400(t *testing.T) {
+	srv, password, spy := newTestServerWithSpy(t)
+	spy.err = errors.Join(controlplane.ErrInvalidRoute, errors.New("route 1: ip acl: invalid entry"))
+	handler := srv.Handler()
+	session := loginAndGetSession(t, handler, password)
+	cookies, csrf := getAuthedCSRFAndCookies(t, handler, "/routes", session)
+	form := url.Values{
+		"csrf_token": {csrf}, "order": {"0"}, "host": {""}, "path_prefix": {"/"},
+		"target_group": {"web"}, "action": {"keep"}, "ip_acl": {"allow 10.0.0.0/33"},
+	}
+	req := httptest.NewRequest(http.MethodPost, "/routes", strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	for _, c := range cookies {
+		req.AddCookie(c)
+	}
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400, got %d", rec.Code)
+	}
+	if len(spy.routesSaved) != 1 || spy.routesSaved[0].IPACL == nil {
+		t.Errorf("the bad ACL must reach validation, got %+v", spy.routesSaved)
 	}
 }

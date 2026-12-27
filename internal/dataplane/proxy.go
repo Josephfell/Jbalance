@@ -40,6 +40,11 @@ type ProxyConfig struct {
 	//   - "h2c": prior-knowledge HTTP/2 over cleartext, required to proxy
 	//     gRPC (and other HTTP/2-only) backends that don't terminate TLS.
 	BackendProtocol string
+	// TrustedProxies are the reverse proxies / load balancers whose
+	// X-Forwarded-For header is believed when evaluating per-route IP
+	// ACLs. Empty (the default) means the header is ignored and the TCP
+	// peer address is the client.
+	TrustedProxies []*net.IPNet
 }
 
 const (
@@ -218,10 +223,14 @@ func (p *Proxy) Handler() http.Handler {
 		// Per-route IP ACL (allow/deny by client CIDR), evaluated at the
 		// edge before anything else. Fail-closed: a client not permitted
 		// gets 403 and never reaches a backend.
-		if ipACL.enabled() && !ipACL.allows(clientIP(r)) {
-			logging.FromContext(r.Context()).Warn("ip acl rejected request", "component", "dataplane", "group", group, "client", clientIP(r), "mode", ipACL.mode)
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
+		if ipACL.enabled() {
+			aclIP := aclClientIP(r, p.cfg.TrustedProxies)
+			if !ipACL.allows(aclIP) {
+				// Log the parsed IP only (bounded length), never the raw header.
+				logging.FromContext(r.Context()).Warn("ip acl rejected request", "component", "dataplane", "group", group, "client", aclIP, "mode", ipACL.mode)
+				http.Error(w, "forbidden", http.StatusForbidden)
+				return
+			}
 		}
 
 		// Redirect action: a matched redirect route answers directly and

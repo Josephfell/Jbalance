@@ -47,6 +47,7 @@ func fatal(msg string, args ...any) {
 func main() {
 	grpcAddr := flag.String("grpc-addr", envflag.String("LB_GRPC_ADDR", ":9090"), "address for the control plane gRPC server to listen on [env: LB_GRPC_ADDR]")
 	reconcileInterval := flag.Duration("reconcile-interval", envflag.Duration("LB_RECONCILE_INTERVAL", 2*time.Second), "how often to poll the backend pool provider for changes [env: LB_RECONCILE_INTERVAL]")
+	redirectHosts := flag.String("redirect-allowed-hosts", envflag.String("LB_REDIRECT_ALLOWED_HOSTS", ""), "comma-separated hostnames that route redirect actions may point at with an absolute URL; empty (default) allows any http(s) host. Relative paths are always allowed [env: LB_REDIRECT_ALLOWED_HOSTS]")
 	tlsCertFile := flag.String("tls-cert", envflag.String("LB_TLS_CERT", ""), "path to a TLS certificate file for the gRPC server; if unset, the server runs in plaintext [env: LB_TLS_CERT]")
 	tlsKeyFile := flag.String("tls-key", envflag.String("LB_TLS_KEY", ""), "path to the TLS private key matching -tls-cert [env: LB_TLS_KEY]")
 	tlsClientCAFile := flag.String("tls-client-ca", envflag.String("LB_TLS_CLIENT_CA", ""), "path to a CA cert used to require and verify data plane client certificates (mutual TLS); if unset, any client can connect once TLS is enabled [env: LB_TLS_CLIENT_CA]")
@@ -189,6 +190,15 @@ func main() {
 	sticky := controlplane.NewStickyStore(*adminStickyPath)
 	rateLimits := controlplane.NewRateLimitStore(*adminRateLimitPath)
 	srv := controlplane.NewServer(provider, overrides, algorithms, routes, sticky, rateLimits)
+	if *redirectHosts != "" {
+		var hosts []string
+		for _, h := range strings.Split(*redirectHosts, ",") {
+			if h = strings.TrimSpace(h); h != "" {
+				hosts = append(hosts, h)
+			}
+		}
+		srv.SetRedirectAllowedHosts(hosts)
+	}
 	go srv.Run(ctx, *reconcileInterval)
 
 	if !*adminDisable {

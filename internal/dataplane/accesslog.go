@@ -24,6 +24,7 @@ import (
 	"encoding/json"
 	"log"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"time"
@@ -250,14 +251,11 @@ func clientIP(r *http.Request) string {
 		}
 		return trimSpace(xff)
 	}
-	// RemoteAddr is host:port; strip the port for a cleaner log field.
-	addr := r.RemoteAddr
-	for i := len(addr) - 1; i >= 0; i-- {
-		if addr[i] == ':' {
-			return addr[:i]
-		}
+	// RemoteAddr is host:port (IPv6 as [host]:port); strip the port.
+	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
+		return host
 	}
-	return addr
+	return r.RemoteAddr
 }
 
 func trimSpace(s string) string {

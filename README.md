@@ -445,7 +445,12 @@ answered with a `Location` response and **never reaches a backend group**
 A trailing status code is optional; leave it off for the default `302`
 (Found). Only 3xx redirect codes are honoured (`301`, `302`, `303`, `307`,
 `308`); any other value falls back to `302`, so a misconfigured route can
-never emit a non-redirect status here. Leave the field blank to proxy
+never emit a non-redirect status here. The location must be an `http(s)`
+URL or a path starting with `/` (no control characters, no `javascript:`
+or `//host`); set `-redirect-allowed-hosts` (`LB_REDIRECT_ALLOWED_HOSTS`) on
+the control plane to restrict absolute URLs to specific hosts. A redirect
+is served before edge authentication, so a rule with both a redirect and an
+auth mode is rejected on save. Leave the field blank to proxy
 normally. Typical uses: force `http`→`https`, retire an old path with a
 permanent `301`, or point a vanity host at its real destination — all
 without standing up a backend for it. Like every other route field, the
@@ -465,16 +470,24 @@ Configured in the routes editor's **IP ACL** field. Syntax:
 
 Entries are CIDR blocks (e.g. `10.0.0.0/8`) or bare IPs (treated as a
 single-host `/32` or `/128`), space-separated after the `allow`/`deny`
-mode word. The client IP is resolved the same way as elsewhere in the data
-plane (honouring `X-Forwarded-For` where configured, otherwise the direct
-peer). Evaluation is **fail-closed**: a mode with no successfully-parsed
-entries disables the ACL rather than leaving a route that matches nothing,
-and an unparseable client IP against an `allow` list is rejected. Leave the
+mode word. The client IP is the **TCP peer address**; a client-supplied
+`X-Forwarded-For` is ignored unless the peer is listed in the data plane's
+`-trusted-proxies` (`LB_TRUSTED_PROXIES`, default empty). Behind a load
+balancer, set it to the balancer's CIDR; the right-most hop that is not a
+trusted proxy is then used as the client. Invalid ACL config (unknown mode,
+no entries, a bad CIDR) is **rejected on save**, and the data plane fails
+closed: an `allow` ACL with no usable entries denies every client, and an
+unparseable client IP against an ACL is rejected. Leave the
 field blank for no IP restriction (all clients allowed). Because it's
 per-route, different paths/hosts from the same instance can carry different
 (or no) IP restrictions. Backed by the `RouteIPACL` proto message (`mode`,
 `cidrs`) on each `Route`; part of the global route table, so it takes
 effect on save with no restart.
+
+**Header and query matches are not a security boundary.** The client
+chooses which route it matches by sending or omitting a header or query
+parameter, so a request that omits it falls through to a later or default
+route. Put IP ACLs and auth on the catch-all route too.
 
 ## Edge authentication (per-route)
 
