@@ -2,15 +2,12 @@ package dataplane
 
 import (
 	"context"
-	"crypto/tls"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
 	"strings"
 	"time"
-
-	"golang.org/x/net/http2"
 
 	"github.com/Josephfell/Jbalance/internal/logging"
 )
@@ -125,17 +122,15 @@ func NewProxy(routes *RouteTable, groups *GroupManager, metrics *Metrics, cfg Pr
 
 	var transport http.RoundTripper
 	if cfg.BackendProtocol == "h2c" {
-		// Prior-knowledge HTTP/2 over cleartext — dial a plain TCP conn and
-		// speak h2 on it directly, which is what a gRPC backend without TLS
-		// expects. AllowHTTP lets the http2.Transport use a non-TLS conn;
-		// the custom DialTLSContext ignores the tls.Config and returns a
-		// plaintext connection (bounded by the same connect timeout).
+		// Prior-knowledge HTTP/2 over cleartext: dial plain TCP and speak h2
+		// on it directly, which is what a gRPC backend without TLS expects.
+		// Only UnencryptedHTTP2 is enabled so no HTTP/1.1 fallback occurs.
 		dialer := &net.Dialer{Timeout: cfg.ConnectTimeout, KeepAlive: 30 * time.Second}
-		transport = &http2.Transport{
-			AllowHTTP: true,
-			DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-				return dialer.DialContext(ctx, network, addr)
-			},
+		var protos http.Protocols
+		protos.SetUnencryptedHTTP2(true)
+		transport = &http.Transport{
+			Protocols:   &protos,
+			DialContext: dialer.DialContext,
 		}
 	} else {
 		transport = &http.Transport{

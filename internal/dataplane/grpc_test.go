@@ -2,15 +2,12 @@ package dataplane
 
 import (
 	"context"
-	"crypto/tls"
 	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"testing"
 	"time"
-
-	"golang.org/x/net/http2"
 
 	pb "github.com/Josephfell/Jbalance/proto"
 )
@@ -38,13 +35,10 @@ func startH2CServer(t *testing.T, handler http.Handler) (addr string, cleanup fu
 // h2cClient returns an http.Client that speaks prior-knowledge HTTP/2 over
 // cleartext (no TLS), the same way a gRPC client without TLS does.
 func h2cClient() *http.Client {
+	var protos http.Protocols
+	protos.SetUnencryptedHTTP2(true)
 	return &http.Client{
-		Transport: &http2.Transport{
-			AllowHTTP: true,
-			DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
-				return (&net.Dialer{}).DialContext(ctx, network, addr)
-			},
-		},
+		Transport: &http.Transport{Protocols: &protos},
 	}
 }
 
