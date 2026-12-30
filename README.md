@@ -226,7 +226,7 @@ go run ./cmd/controlplane
 =========================================================
  Go Load Balancer — admin web UI initial password
 
-   Password: C9mtwMTp0xHrhplLstAIdSpapNZQGLMX
+   Password: <generated-password>
 
  This password is shown ONLY ONCE and is not stored in
  plaintext anywhere. Save it now. You can change it from

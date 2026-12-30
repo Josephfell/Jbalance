@@ -10,3 +10,11 @@
 
 # Large standalone console export — a generated artifact, not source.
 jbalance Console (standalone).html
+
+# Secrets and key material
+.env*
+!.env.example
+*.pem
+*.key
+*.tfstate*
+id_rsa*

@@ -13,7 +13,7 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  GO_VERSION: "1.26"
+  GO_VERSION: "1.26.12"
 
 jobs:
   build-and-test:
@@ -59,7 +59,7 @@ jobs:
 
       # golangci-lint-action@v6 only supports golangci-lint v1.x binaries,
       # which are built with an older Go toolchain than this module targets
-      # (go 1.26.7) — v7 supports the v2 config format (see version: "2" in
+      # (go 1.26.12) — v7 supports the v2 config format (see version: "2" in
       # .golangci.yml) and resolves a binary built with a matching Go
       # version. Pinned to a specific patch release rather than "latest" so
       # a new golangci-lint release can't silently start failing CI here.
